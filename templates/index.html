@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart EV Battery Monitoring &amp; Safety System</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header / Safety Status Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">⚡</div>
+        <div>
+          <h1>Smart EV Battery Monitoring &amp; Safety System</h1>
+          <p class="subtitle">3S Li-ion Prototype (11.1V / 2.5Ah) &bull; Real-Time Telemetry, Safety Cutoff &amp; ML Anomaly Analysis</p>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <!-- Virtual Hardware LEDs -->
+        <div class="led-bank" title="Hardware Status LEDs">
+          <span class="led-item"><i id="led-green" class="led green on"></i>OK</span>
+          <span class="led-item"><i id="led-amber" class="led amber"></i>WARN</span>
+          <span class="led-item"><i id="led-red" class="led red"></i>CRIT</span>
+        </div>
+
+        <span id="overall-badge" class="badge normal">NORMAL</span>
+
+        <div class="contactor-pill" id="contactor-pill">
+          <span class="dot"></span>
+          <span id="contactor-text">LOAD: CONNECTED</span>
+        </div>
+
+        <button id="btn-mute-buzzer" class="btn btn-ghost" title="Toggle audible/virtual buzzer">
+          🔊 Buzzer: ON
+        </button>
+        <button id="btn-reset-relay" class="btn btn-accent" disabled>
+          ⚡ Reconnect Load
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Alert Banner -->
+    <section id="alert-banner" class="alert-banner hidden" role="alert">
+      <div class="alert-banner-content">
+        <strong id="alert-banner-title">SAFETY ALERT</strong>
+        <span id="alert-banner-msg"></span>
+      </div>
+      <span id="alert-banner-cutoff" class="cutoff-tag"></span>
+    </section>
+
+    <!-- Primary Telemetry KPI Row -->
+    <section class="kpi-grid">
+      <!-- SOC Gauge Card -->
+      <article class="card soc-card">
+        <div class="card-header">
+          <span>State of Charge (SOC)</span>
+          <span class="pill-mini" id="soc-method">Hybrid OCV + Coulomb</span>
+        </div>
+        <div class="soc-gauge-wrap">
+          <svg class="soc-svg" viewBox="0 0 180 180">
+            <circle class="gauge-bg" cx="90" cy="90" r="74" />
+            <circle id="soc-arc" class="gauge-fg" cx="90" cy="90" r="74" stroke-dasharray="465" stroke-dashoffset="90" />
+          </svg>
+          <div class="soc-center">
+            <div id="val-soc" class="soc-value">--%</div>
+            <div id="val-energy" class="soc-sub">-- Wh est.</div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span>OCV Est: <strong id="val-ocv">-- V</strong></span>
+          <span>Pack: <strong id="val-mode">city_drive</strong></span>
+        </div>
+      </article>
+
+      <!-- Voltage Card -->
+      <article class="card metric-card">
+        <div class="card-header">
+          <span>Pack Voltage</span>
+          <span class="pill-mini">Range 9.0–12.6V</span>
+        </div>
+        <div class="metric-main" id="val-voltage">--.-- <small>V</small></div>
+        <div class="metric-bar"><div id="bar-voltage" class="metric-fill"></div></div>
+        <div class="card-foot">
+          <span>Avg Cell: <strong id="val-cell-v">-- V</strong></span>
+          <span>Limits: 9.6V / 12.55V</span>
+        </div>
+      </article>
+
+      <!-- Current & Power Card -->
+      <article class="card metric-card">
+        <div class="card-header">
+          <span>Current &amp; Power</span>
+          <span class="pill-mini" id="flow-direction">DISCHARGING</span>
+        </div>
+        <div class="metric-main" id="val-current">--.-- <small>A</small></div>
+        <div class="metric-sub-big">Power: <strong id="val-power">--.- W</strong></div>
+        <div class="card-foot">
+          <span>Disch Limit: 4.5A</span>
+          <span>Chg Limit: -3.0A</span>
+        </div>
+      </article>
+
+      <!-- Temperature Card -->
+      <article class="card metric-card">
+        <div class="card-header">
+          <span>Pack Temperature</span>
+          <span class="pill-mini">Cutoff &ge; 50°C</span>
+        </div>
+        <div class="metric-main" id="val-temp">--.- <small>°C</small></div>
+        <div class="metric-bar"><div id="bar-temp" class="metric-fill temp"></div></div>
+        <div class="card-foot">
+          <span>Rate: <strong id="val-temp-rate">0.00 °C/s</strong></span>
+          <span>Warn: 42.0°C</span>
+        </div>
+      </article>
+
+      <!-- Anomaly Risk Card -->
+      <article class="card metric-card">
+        <div class="card-header">
+          <span>ML Anomaly Risk</span>
+          <span class="pill-mini">IsolationForest + Z</span>
+        </div>
+        <div class="metric-main" id="val-anomaly-score">0.0 <small>/100</small></div>
+        <div class="metric-bar"><div id="bar-anomaly" class="metric-fill anomaly"></div></div>
+        <div class="card-foot">
+          <span>Status: <strong id="val-anomaly-flag">Normal</strong></span>
+          <span>Logged: <strong id="val-anomaly-count">0</strong></span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Main Content: Charts + Simulator / Safety Controls -->
+    <section class="main-grid">
+      <!-- Live Charts Column -->
+      <div class="charts-col">
+        <article class="card chart-card">
+          <div class="card-header">
+            <span>Live Voltage (V) &amp; Current (A) Waveform</span>
+            <div class="legend">
+              <span class="leg-item"><i class="swatch v"></i>Voltage (V)</span>
+              <span class="leg-item"><i class="swatch c"></i>Current (A)</span>
+            </div>
+          </div>
+          <canvas id="chart-vc" height="220"></canvas>
+        </article>
+
+        <article class="card chart-card">
+          <div class="card-header">
+            <span>Temperature (°C) &amp; State of Charge (%) Trend</span>
+            <div class="legend">
+              <span class="leg-item"><i class="swatch t"></i>Temperature (°C)</span>
+              <span class="leg-item"><i class="swatch s"></i>SOC (%)</span>
+            </div>
+          </div>
+          <canvas id="chart-ts" height="220"></canvas>
+        </article>
+      </div>
+
+      <!-- Control Console Column -->
+      <aside class="controls-col">
+        <article class="card control-card">
+          <div class="card-header">
+            <span>EV Drive &amp; Charge Simulator</span>
+            <span id="sim-status-pill" class="pill-mini live">RUNNING</span>
+          </div>
+
+          <div class="control-group">
+            <label>Operating Scenario</label>
+            <div class="btn-grid-2">
+              <button class="btn mode-btn" data-mode="idle">Idle / Standby</button>
+              <button class="btn mode-btn active" data-mode="city_drive">City Drive</button>
+              <button class="btn mode-btn" data-mode="highway_accel">Highway Accel</button>
+              <button class="btn mode-btn" data-mode="regen_charge">Regen / Charge</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label>Fault Injection (Safety &amp; Cutoff Demo)</label>
+            <div class="btn-grid-2">
+              <button class="btn fault-btn" data-fault="overheat">🔥 Overheat (&gt;50°C)</button>
+              <button class="btn fault-btn" data-fault="overcurrent">⚡ Overcurrent (&gt;5A)</button>
+              <button class="btn fault-btn" data-fault="overvoltage">📈 Overvoltage</button>
+              <button class="btn fault-btn" data-fault="undervoltage">📉 Undervoltage</button>
+              <button class="btn fault-btn" data-fault="sensor_glitch">📡 Sensor Glitch</button>
+              <button class="btn btn-clear-fault" id="btn-clear-fault">✅ Clear Fault</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label>Manual Telemetry Override (Optional)</label>
+            <div class="slider-row">
+              <span>Voltage: <strong id="lbl-ov-v">11.4V</strong></span>
+              <input id="sl-ov-v" type="range" min="8.5" max="13.2" step="0.1" value="11.4" />
+            </div>
+            <div class="slider-row">
+              <span>Current: <strong id="lbl-ov-i">1.2A</strong></span>
+              <input id="sl-ov-i" type="range" min="-3.5" max="6.0" step="0.1" value="1.2" />
+            </div>
+            <div class="slider-row">
+              <span>Temp: <strong id="lbl-ov-t">30°C</strong></span>
+              <input id="sl-ov-t" type="range" min="0" max="60" step="0.5" value="30" />
+            </div>
+            <div class="btn-row">
+              <button id="btn-apply-override" class="btn btn-secondary">Apply Override</button>
+              <button id="btn-release-override" class="btn btn-ghost">Return to Sim</button>
+            </div>
+          </div>
+
+          <div class="control-group sim-footer-btns">
+            <button id="btn-pause-sim" class="btn btn-ghost">⏸ Pause Sim</button>
+            <button id="btn-reset-pack" class="btn btn-ghost">🔄 Reset Pack (82%)</button>
+          </div>
+        </article>
+      </aside>
+    </section>
+
+    <!-- Bottom Section: Event Log & Historical Analysis -->
+    <section class="bottom-grid">
+      <article class="card log-card">
+        <div class="card-header">
+          <span>Safety Alerts, Cutoff &amp; Anomaly Event Log</span>
+          <div class="btn-row">
+            <a href="/api/export.csv" class="btn btn-ghost btn-sm">⬇ Export CSV</a>
+            <button id="btn-clear-db" class="btn btn-ghost btn-sm">🗑 Clear History</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Type</th>
+                <th>Event</th>
+                <th>V / I / T</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr><td colspan="4" class="muted">Waiting for events...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card analytics-card">
+        <div class="card-header">
+          <span>Historical Pattern &amp; Anomaly Analysis</span>
+          <div class="btn-row">
+            <button id="btn-run-analysis" class="btn btn-secondary btn-sm">🔍 Scan History</button>
+            <button id="btn-retrain-ml" class="btn btn-ghost btn-sm">🧠 Retrain ML</button>
+          </div>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box"><span>Total Samples</span><strong id="st-samples">0</strong></div>
+          <div class="stat-box"><span>Avg Voltage</span><strong id="st-avg-v">0.00 V</strong></div>
+          <div class="stat-box"><span>Peak Current</span><strong id="st-peak-i">0.00 A</strong></div>
+          <div class="stat-box"><span>Max Temp</span><strong id="st-max-t">0.0 °C</strong></div>
+          <div class="stat-box"><span>Critical Cutoffs</span><strong id="st-crit">0</strong></div>
+          <div class="stat-box"><span>Anomalies</span><strong id="st-anom">0</strong></div>
+        </div>
+        <p id="analysis-summary" class="analysis-summary">
+          Telemetry is continuously logged to SQLite (<code>data/battery_telemetry.db</code>) and scored with IsolationForest + rolling Z-score checks.
+        </p>
+        <details class="esp32-note">
+          <summary>ESP32 Hardware Integration Endpoint (Optional Future Hook)</summary>
+          <code>POST /api/telemetry</code> with JSON:
+          <code>{"voltage_v": 11.42, "current_a": 1.35, "temperature_c": 31.2, "source": "esp32"}</code>
+        </details>
+      </article>
+    </section>
+
+    <footer class="footer">
+      <span>Smart EV Battery Monitoring &amp; Safety System &bull; Presented by Nitin Keshav Puthi (RA2311003050064) &amp; Pushkal Matcha Sanjay Naidu (RA2311003050013) &bull; Dept. of CSE</span>
+    </footer>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
